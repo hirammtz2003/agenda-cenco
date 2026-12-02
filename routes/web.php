@@ -43,6 +43,9 @@ Route::middleware(['auth', 'verificar.password.temporal'])->group(function () {
         Route::get('/buscar-grupos', [SolicitudController::class, 'buscarGrupos'])->name('buscar.grupos');  // ← NUEVA
         Route::get('/buscar-horas-disponibles', [SolicitudController::class, 'buscarHorasDisponibles'])->name('buscar.horas');
         Route::get('/fecha-inicio-default', [SolicitudController::class, 'calcularFechaInicioDefault'])->name('fecha.default');
+
+        Route::get('/editar/{id}', [SolicitudController::class, 'editar'])->name('editar');
+        Route::get('/grupo/{id}', [SolicitudController::class, 'obtenerGrupo'])->name('grupo.obtener');
     });
 
     Route::prefix('historial')->name('historial.')->group(function () {

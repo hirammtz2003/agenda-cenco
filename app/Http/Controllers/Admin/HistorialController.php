@@ -79,18 +79,48 @@ class HistorialController extends Controller
                 $query->where('estatus', $request->estatus);
             }
 
+            if ($request->filled('fecha_desde') && $request->filled('fecha_hasta')) {
+                $desde = $request->fecha_desde . ' 00:00:00';
+                $hasta = $request->fecha_hasta . ' 23:59:59';
+                
+                // 1. Encontrar los IDs base que coinciden con la fecha
+                $idsBase = Practica::whereBetween('fecha_solicitud', [$desde, $hasta])
+                    ->pluck('id')
+                    ->toArray();
+                
+                if (count($idsBase) > 0) {
+                    // 2. Obtener los datos lógicos de esos registros
+                    $practicasFiltradas = Practica::whereIn('id', $idsBase)->get();
+                    
+                    // 3. Hacer la consulta principal pero trayendo TODO el paquete de esas prácticas
+                    $query->where(function($q) use ($practicasFiltradas) {
+                        foreach ($practicasFiltradas as $p) {
+                            $q->orWhere(function($subQ) use ($p) {
+                                $subQ->where('nombre', $p->nombre)
+                                    ->where('no_actividad', $p->no_actividad)
+                                    ->where('competencia', $p->competencia)
+                                    ->where('atributo', $p->atributo)
+                                    ->where('notas', $p->notas);
+                            });
+                        }
+                    });
+                } else {
+                    // Si no hay resultados en la fecha, forzamos a que no devuelva nada
+                    $query->where('id', 0); 
+                }
+            }
+
             $query->orderBy('fecha_solicitud', 'desc')->orderBy('id', 'desc');
             $practicas = $query->get();
 
-            // Agrupar por "práctica lógica"
+            // Agrupar por "Práctica Base" (sin fecha de solicitud)
             $grupos = $practicas->groupBy(function ($p) {
                 return implode('|', [
-                    $p->nombre,
-                    $p->no_actividad,
-                    $p->competencia,
-                    $p->atributo,
-                    $p->notas,
-                    $p->fecha_solicitud ? $p->fecha_solicitud->format('Y-m-d H:i:s') : '',
+                    $p->nombre ?? '',
+                    $p->no_actividad ?? '',
+                    $p->competencia ?? '',
+                    $p->atributo ?? '',
+                    $p->notas ?? '',
                     $p->horario ? $p->horario->id_grupo : 0,
                     $p->horario ? $p->horario->id_maestro : 0,
                     $p->horario ? $p->horario->id_materia : 0,
@@ -102,7 +132,7 @@ class HistorialController extends Controller
                 $primera = $grupo->first();
                 $horario = $primera->horario;
 
-                // Calcular estatus general
+                // Estatus general
                 $estatuses = $grupo->pluck('estatus')->unique();
                 if ($estatuses->contains('Reservada')) {
                     $estatusGeneral = 'Reservada';
@@ -112,24 +142,36 @@ class HistorialController extends Controller
                     $estatusGeneral = 'Cumplida';
                 }
 
-                // Horas de la práctica (ordenadas por fecha)
+                // Recopilar fechas de solicitud únicas y ordenarlas
+                $fechasSolicitud = $grupo->pluck('fecha_solicitud')->unique()->sort()->values();
+                $fechasHtml = '';
+                if ($fechasSolicitud->count() === 1) {
+                    $f = $fechasSolicitud->first();
+                    $fechasHtml = \is_object($f) ? $f->format('d/m/Y H:i') : $f;
+                } else {
+                    $primeraFecha = $fechasSolicitud->first();
+                    $ultimaFecha = $fechasSolicitud->last();
+                    $f1 = \is_object($primeraFecha) ? $primeraFecha->format('d/m/Y H:i') : $primeraFecha;
+                    $f2 = \is_object($ultimaFecha) ? $ultimaFecha->format('d/m/Y H:i') : $ultimaFecha;
+                    $fechasHtml = "{$f1} (original)<br>{$f2}";
+                }
+
+                // Horas ordenadas
                 $horas = $grupo->sortBy(function ($p) {
-                    return $p->fecha_reserva ? $p->fecha_reserva->format('Y-m-d') . ' ' . ($p->horario ? $p->horario->hora : 0) : '';
+                    $fecha = $p->fecha_reserva ? (\is_object($p->fecha_reserva) ? $p->fecha_reserva->format('Y-m-d') : $p->fecha_reserva) : '';
+                    return $fecha . ' ' . str_pad($p->horario ? $p->horario->hora : 0, 2, '0', STR_PAD_LEFT);
                 })->values()->map(function ($p) {
                     return [
                         'id' => $p->id,
-                        'hora' => $p->horario ? $p->horario->hora : null,
                         'hora_legible' => $p->horario ? $p->horario->hora_legible : '—',
                         'dia_legible' => $p->horario ? $p->horario->dia_legible : '—',
-                        'fecha_reserva' => $p->fecha_reserva ? $p->fecha_reserva->format('d/m/Y') : '—',
-                        'fecha_reserva_raw' => $p->fecha_reserva ? $p->fecha_reserva->format('Y-m-d') : null,
+                        'fecha_reserva' => $p->fecha_reserva ? (\is_object($p->fecha_reserva) ? $p->fecha_reserva->format('d/m/Y') : $p->fecha_reserva) : '—',
                         'estatus' => $p->estatus,
                     ];
                 });
 
                 return [
                     'id' => $primera->id,
-                    'ids' => $grupo->pluck('id')->toArray(),
                     'docente' => $horario && $horario->maestro ? $horario->maestro->nombre_completo : '—',
                     'grupo' => $horario && $horario->grupo
                         ? \App\Helpers\CarreraHelper::abreviar("{$horario->grupo->semestre} {$horario->grupo->grupo} - {$horario->grupo->carrera}")
@@ -139,7 +181,7 @@ class HistorialController extends Controller
                     'nombre_practica' => $primera->nombre ?? '—',
                     'no_actividad' => $primera->no_actividad ?? '—',
                     'estatus' => $estatusGeneral,
-                    'fecha_solicitud' => $primera->fecha_solicitud ? $primera->fecha_solicitud->format('d/m/Y H:i') : '—',
+                    'fechas_solicitud' => $fechasHtml, // Nuevo campo
                     'horas' => $horas,
                 ];
             })->values();
@@ -183,13 +225,13 @@ class HistorialController extends Controller
                 }
             }
 
-            // Encontrar todas las horas de la misma práctica (mismo grupo de agrupación)
+            // 🔥 Buscar TODAS las horas (viejas y nuevas) que compartan los datos base
             $grupo = Practica::with(['horario'])
                 ->where('nombre', $practica->nombre)
                 ->where('no_actividad', $practica->no_actividad)
                 ->where('competencia', $practica->competencia)
                 ->where('atributo', $practica->atributo)
-                ->where('fecha_solicitud', $practica->fecha_solicitud)
+                ->where('notas', $practica->notas)
                 ->whereHas('horario', function ($q) use ($practica) {
                     $q->where('id_grupo', $practica->horario->id_grupo)
                     ->where('id_maestro', $practica->horario->id_maestro)
@@ -198,15 +240,18 @@ class HistorialController extends Controller
                 })
                 ->get();
 
+            // Formatear las horas (ordenadas por fecha y hora)
             $horas = $grupo->sortBy(function ($p) {
-                return $p->fecha_reserva ? $p->fecha_reserva->format('Y-m-d') . ' ' . ($p->horario ? $p->horario->hora : 0) : '';
+                $fecha = $p->fecha_reserva ? (\is_object($p->fecha_reserva) ? $p->fecha_reserva->format('Y-m-d') : $p->fecha_reserva) : '';
+                return $fecha . ' ' . str_pad($p->horario ? $p->horario->hora : 0, 2, '0', STR_PAD_LEFT);
             })->values()->map(function ($p) {
                 return [
                     'id' => $p->id,
                     'hora' => $p->horario ? $p->horario->hora : null,
                     'hora_legible' => $p->horario ? $p->horario->hora_legible : '—',
                     'dia_legible' => $p->horario ? $p->horario->dia_legible : '—',
-                    'fecha_reserva' => $p->fecha_reserva ? $p->fecha_reserva->format('d/m/Y') : '—',
+                    'fecha_reserva' => $p->fecha_reserva ? (\is_object($p->fecha_reserva) ? $p->fecha_reserva->format('d/m/Y') : $p->fecha_reserva) : '—',
+                    'fecha_reserva_raw' => $p->fecha_reserva ? (\is_object($p->fecha_reserva) ? $p->fecha_reserva->format('Y-m-d') : $p->fecha_reserva) : null,
                     'estatus' => $p->estatus,
                 ];
             });
@@ -226,12 +271,12 @@ class HistorialController extends Controller
                     'notas' => $practica->notas,
                     'docente' => $horario && $horario->maestro ? $horario->maestro->nombre_completo : '—',
                     'grupo' => $horario && $horario->grupo
-                        ? "{$horario->grupo->semestre} {$horario->grupo->grupo} - {$horario->grupo->carrera}"
+                        ? \App\Helpers\CarreraHelper::abreviar("{$horario->grupo->semestre} {$horario->grupo->grupo} - {$horario->grupo->carrera}")
                         : '—',
                     'materia' => $horario && $horario->materia ? $horario->materia->nombre : '—',
                     'laboratorio' => $horario && $horario->laboratorio ? $horario->laboratorio->nombre : '—',
                     'fecha_solicitud' => $practica->fecha_solicitud ? $practica->fecha_solicitud->format('d/m/Y H:i') : '—',
-                    'horas' => $horas,
+                    'horas' => $horas, // Ahora incluye TODAS las horas
                 ]
             ]);
         } catch (\Exception $e) {

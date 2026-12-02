@@ -117,6 +117,16 @@
                     <option value="No cumplida">No cumplida</option>
                 </select>
             </div>
+        </div>
+        <div class="row mb-3 g-2">
+            <div class="col-md-2">
+                <label class="form-label small">Desde:</label>
+                <input type="date" id="filtroFechaDesde" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small">Hasta:</label>
+                <input type="date" id="filtroFechaHasta" class="form-control form-control-sm">
+            </div>
             <div class="col-md-2 d-flex align-items-end">
                 <button class="btn btn-info btn-sm w-100" type="button" id="btnFiltrar">
                     <i class="fas fa-search"></i> Buscar
@@ -150,7 +160,7 @@
                         <th>Materia</th>
                         <th>Nombre</th>
                         <th>Estatus</th>
-                        <th>F. Solicitud</th>
+                        <th>F. Solicitud(es)</th>
                         <th>Detalles</th>
                         <th>Acciones</th>
                     </tr>
@@ -240,12 +250,12 @@
     </div>
 </div>
 
-<!-- ============ MODAL: EDITAR ESTATUS ============ -->
+<!-- ============ MODAL: EDITAR HORAS ACTUALES ============ -->
 <div class="modal fade" id="modalEditar" tabindex="-1">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
             <div class="modal-header bg-warning">
-                <h5 class="modal-title"><i class="fas fa-edit me-2"></i>Editar Práctica</h5>
+                <h5 class="modal-title"><i class="fas fa-edit me-2"></i>Editar Horas Actuales</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body">
@@ -347,6 +357,8 @@ window.addEventListener('load', function() {
             id_laboratorio: filtroLaboratorio.value || '',
             id_materia: filtroMateria.value || '',
             estatus: filtroEstatus.value || '',
+            fecha_desde: document.getElementById('filtroFechaDesde').value || '',
+            fecha_hasta: document.getElementById('filtroFechaHasta').value || '',
         });
 
         fetch(`{{ route("historial.listar") }}?${params}`, { headers: { 'Accept': 'application/json' } })
@@ -355,8 +367,12 @@ window.addEventListener('load', function() {
             if (data.success) {
                 renderTabla(data.practicas);
                 totalResultados.innerHTML = `<i class="fas fa-list"></i> ${data.total} solicitud(es)`;
-                const hayFiltros = filtroBusqueda.value || filtroLaboratorio.value ||
-                                   filtroMateria.value || filtroEstatus.value;
+                const hayFiltros = filtroBusqueda.value || 
+                   filtroLaboratorio.value ||
+                   filtroMateria.value || 
+                   filtroEstatus.value || 
+                   document.getElementById('filtroFechaDesde').value || 
+                   document.getElementById('filtroFechaHasta').value;
                 btnLimpiarFiltros.style.display = hayFiltros ? 'inline-block' : 'none';
             }
         })
@@ -394,16 +410,23 @@ window.addEventListener('load', function() {
                 <td><small>${p.materia}</small></td>
                 <td><small>${p.nombre_practica}</small></td>
                 <td><span class="estatus-badge ${estatusClase(p.estatus)}">${p.estatus}</span></td>
-                <td><small>${p.fecha_solicitud}</small></td>
+                <td><small>${p.fechas_solicitud}</small></td>
                 <td>
                     <button type="button" class="btn btn-sm btn-outline-info btn-detalles" data-id="${p.id}">
                         <i class="fas fa-eye"></i> Ver
                     </button>
                 </td>
                 <td>
-                    <button type="button" class="btn btn-sm btn-outline-primary btn-editar" data-id="${p.id}">
-                        <i class="fas fa-edit"></i> Editar
-                    </button>
+                    <div class="btn-group" role="group">
+                        <button type="button" class="btn btn-sm btn-outline-primary btn-editar-horas" data-id="${p.id}" title="Editar Horas Actuales">
+                            <i class="fas fa-clock"></i> Editar Horas Actuales
+                        </button>
+                        @if(!$esAdmin)
+                            <a href="{{ url('solicitud/editar') }}/${p.id}" target="_blank" class="btn btn-sm btn-outline-warning" title="Editar Práctica">
+                                <i class="fas fa-edit"></i> Editar Práctica
+                            </a>
+                        @endif
+                    </div>
                 </td>
             </tr>`;
         });
@@ -414,7 +437,7 @@ window.addEventListener('load', function() {
                 verDetalles(this.dataset.id);
             });
         });
-        document.querySelectorAll('.btn-editar').forEach(btn => {
+        document.querySelectorAll('.btn-editar-horas').forEach(btn => {
             btn.addEventListener('click', function() {
                 abrirEditar(this.dataset.id);
             });
@@ -500,11 +523,13 @@ window.addEventListener('load', function() {
                                         <option value="Cumplida" ${h.estatus === 'Cumplida' ? 'selected' : ''}>Cumplida</option>
                                         <option value="No cumplida" ${h.estatus === 'No cumplida' ? 'selected' : ''}>No cumplida</option>
                                     </select>
-                                    <button type="button" class="btn btn-sm btn-outline-danger btn-eliminar-hora" 
-                                            data-id="${h.id}" 
-                                            data-nombre="${h.hora_legible} (${h.dia_legible} ${h.fecha_reserva})">
-                                        <i class="fas fa-trash"></i>
-                                    </button>
+                                    @if(!$esAdmin)
+                                        <button type="button" class="btn btn-sm btn-outline-danger btn-eliminar-hora" 
+                                                data-id="${h.id}" 
+                                                data-nombre="${h.hora_legible} (${h.dia_legible} ${h.fecha_reserva})">
+                                            <i class="fas fa-trash"></i>
+                                        </button>
+                                    @endif
                                 </div>
                             </div>`;
                     });
@@ -639,11 +664,15 @@ window.addEventListener('load', function() {
         cargarMaterias(this.value || null);
         listar();
     });
+    document.getElementById('filtroFechaDesde').addEventListener('change', listar);
+    document.getElementById('filtroFechaHasta').addEventListener('change', listar);
 
     btnLimpiarFiltros.addEventListener('click', function() {
         filtroBusqueda.value = '';
         filtroLaboratorio.value = '';
         filtroEstatus.value = '';
+        document.getElementById('filtroFechaDesde').value = '';
+        document.getElementById('filtroFechaHasta').value = '';
         cargarMaterias(null);
         listar();
     });

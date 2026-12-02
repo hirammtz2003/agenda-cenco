@@ -302,6 +302,9 @@ class SolicitudController extends Controller
                 'materiales' => 'nullable|array',
                 'herramientas' => 'nullable|array',
                 'notas' => 'nullable|string|max:255',
+                // Datos para saber si estamos editando
+                'id_base' => 'nullable|exists:practicas,id',
+                'horario_id_original' => 'nullable|exists:horarios,id',
             ]);
 
             if ($validator->fails()) {
@@ -313,30 +316,59 @@ class SolicitudController extends Controller
 
             DB::beginTransaction();
 
+            $datosPractica = [
+                'nombre' => $request->nombre,
+                'no_actividad' => $request->no_actividad,
+                'competencia' => $request->competencia,
+                'atributo' => $request->atributo,
+                'materiales' => $request->materiales,
+                'herramientas' => $request->herramientas,
+                'notas' => $request->notas,
+            ];
+
+            // 1. Si estamos editando, actualizamos los registros viejos
+            if ($request->filled('id_base') && $request->filled('horario_id_original')) {
+                $base = Practica::find($request->id_base);
+                $horarioOrig = \App\Models\Horario::find($request->horario_id_original);
+
+                if ($base && $horarioOrig) {
+                    // Buscar todos los registros de esta práctica base
+                    $registrosViejos = Practica::where('nombre', $base->nombre)
+                        ->where('no_actividad', $base->no_actividad)
+                        ->where('competencia', $base->competencia)
+                        ->where('atributo', $base->atributo)
+                        ->where('notas', $base->notas)
+                        ->whereHas('horario', function($q) use ($horarioOrig) {
+                            $q->where('id_grupo', $horarioOrig->id_grupo)
+                            ->where('id_maestro', $horarioOrig->id_maestro)
+                            ->where('id_materia', $horarioOrig->id_materia)
+                            ->where('id_laboratorio', $horarioOrig->id_laboratorio);
+                        })
+                        ->get();
+
+                    // Actualizar SOLO los datos de la práctica (sin tocar fechas ni horarios)
+                    foreach ($registrosViejos as $reg) {
+                        $reg->update($datosPractica);
+                    }
+                }
+            }
+
+            // 2. Crear los NUEVOS registros (las horas seleccionadas)
             $creadas = 0;
             foreach ($request->reservas as $reserva) {
-                // Verificar duplicado antes de insertar
                 $existe = Practica::where('id_horario', $reserva['id_horario'])
                     ->where('fecha_reserva', $reserva['fecha'])
                     ->whereIn('estatus', ['Reservada', 'Cumplida'])
                     ->exists();
-                if ($existe) {
-                    continue;
-                }
+                
+                if ($existe) continue;
 
-                Practica::create([
-                    'nombre' => $request->nombre,
-                    'no_actividad' => $request->no_actividad,
-                    'competencia' => $request->competencia,
-                    'atributo' => $request->atributo,
-                    'materiales' => $request->materiales,
-                    'herramientas' => $request->herramientas,
+                Practica::create(array_merge($datosPractica, [
                     'estatus' => 'Reservada',
-                    'fecha_solicitud' => now(),
-                    'notas' => $request->notas,
+                    'fecha_solicitud' => now(), // Nueva fecha de solicitud
                     'id_horario' => $reserva['id_horario'],
                     'fecha_reserva' => $reserva['fecha'],
-                ]);
+                ]));
                 $creadas++;
             }
 
@@ -344,16 +376,74 @@ class SolicitudController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => "✅ Se crearon {$creadas} reserva(s) correctamente.",
-                'creadas' => $creadas,
+                'message' => $creadas > 0 
+                    ? "✅ Se agregaron {$creadas} nueva(s) hora(s) y se actualizaron los datos." 
+                    : "✅ Datos de la práctica actualizados correctamente.",
             ]);
+
         } catch (\Exception $e) {
             DB::rollBack();
             Log::error('Error al guardar solicitud: ' . $e->getMessage());
-            return response()->json([
-                'success' => false,
-                'message' => '❌ Error al guardar: ' . $e->getMessage()
-            ], 500);
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
         }
+    }
+
+    public function editar($id)
+    {
+        $user = Auth::user();
+        
+        // Obtener la práctica base
+        $practica = Practica::with(['horario.grupo', 'horario.materia', 'horario.laboratorio', 'horario.maestro'])->findOrFail($id);
+
+        // Validar permisos
+        if (!$user->isAdmin() && $practica->horario->id_maestro !== $user->id) {
+            abort(403, 'Sin permisos.');
+        }
+
+        // Obtener todos los registros de esta práctica base
+        $registros = Practica::where('nombre', $practica->nombre)
+            ->where('no_actividad', $practica->no_actividad)
+            ->where('competencia', $practica->competencia)
+            ->where('atributo', $practica->atributo)
+            ->where('notas', $practica->notas)
+            ->whereHas('horario', function($q) use ($practica) {
+                $q->where('id_grupo', $practica->horario->id_grupo)
+                ->where('id_maestro', $practica->horario->id_maestro)
+                ->where('id_materia', $practica->horario->id_materia)
+                ->where('id_laboratorio', $practica->horario->id_laboratorio);
+            })
+            ->get();
+
+        $datosBase = [
+            'id_base' => $practica->id,
+            'horario_id_original' => $practica->id_horario,
+            'nombre' => $practica->nombre,
+            'no_actividad' => $practica->no_actividad,
+            'competencia' => $practica->competencia,
+            'atributo' => $practica->atributo,
+            'materiales' => $practica->materiales ?? [],
+            'herramientas' => $practica->herramientas ?? [],
+            'notas' => $practica->notas,
+            'horas_actuales' => $registros->count(),
+            'laboratorio_id' => $practica->horario->id_laboratorio,
+            'materia_id' => $practica->horario->id_materia,
+            'grupo_id' => $practica->horario->id_grupo,
+        ];
+
+        return view('usuarios.solicitud.solicitud', compact('datosBase'));
+    }
+
+    public function obtenerGrupo($id)
+    {
+        $grupo = \App\Models\Grupo::find($id);
+        if (!$grupo) return response()->json(['success' => false]);
+        
+        return response()->json([
+            'success' => true,
+            'grupo' => [
+                'id' => $grupo->id,
+                'nombre' => "{$grupo->semestre} {$grupo->grupo} - {$grupo->carrera}" . ($grupo->ciclo_escolar ? " ({$grupo->ciclo_escolar})" : '')
+            ]
+        ]);
     }
 }

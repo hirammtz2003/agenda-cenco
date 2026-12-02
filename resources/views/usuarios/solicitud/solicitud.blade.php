@@ -7,6 +7,9 @@
         ['name' => 'Inicio', 'url' => route('welcome'), 'icon' => 'fa-home'],
         ['name' => 'Solicitud de Reserva de Horas', 'url' => null, 'icon' => 'fa-solid fa-pen-to-square']
     ];
+
+    $isEdit = isset($datosBase);
+    $base = $isEdit ? $datosBase : null;
 @endphp
 
 @push('styles')
@@ -139,6 +142,11 @@
             <h5 class="mb-4"><i class="fas fa-search me-2"></i> BUSCAR HORAS DISPONIBLES</h5>
 
             <div class="form-row">
+                @if($isEdit)
+                    <input type="hidden" id="id_base" value="{{ $base['id_base'] }}">
+                    <input type="hidden" id="horario_id_original" value="{{ $base['horario_id_original'] }}">
+                @endif
+
                 <div class="row mb-3">
                     <div class="col-md-4">
                         <label class="form-label">Laboratorio *</label>
@@ -172,7 +180,10 @@
                     <div class="col-md-3">
                         <label class="form-label">Horas requeridas *</label>
                         <input type="number" class="form-control" id="horas_requeridas"
-                               min="1" max="168" step="1" placeholder="0">
+                            min="{{ $isEdit ? $base['horas_actuales'] : 1 }}" 
+                            max="168" step="1" 
+                            value="{{ $isEdit ? $base['horas_actuales'] : '' }}" 
+                            placeholder="0">
                         <small class="text-muted">Límite de horas a seleccionar</small>
                     </div>
                 </div>
@@ -416,7 +427,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // ===== CARGAR LABORATORIOS =====
     function cargarLaboratorios() {
-        fetch('{{ route("solicitud.laboratorios.listar") }}', { headers: { 'Accept': 'application/json' } })
+        return fetch('{{ route("solicitud.laboratorios.listar") }}', { headers: { 'Accept': 'application/json' } })
         .then(r => r.json())
         .then(data => {
             if (data.success) {
@@ -432,11 +443,12 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     // ===== CARGAR MATERIAS POR LABORATORIO =====
-    function cargarMaterias(idLaboratorio) {
+    function cargarMaterias(idLaboratorio, idMateriaPreseleccionada = null) {
         const url = new URL('{{ route("solicitud.materias.por.laboratorio") }}', window.location.origin);
         if (idLaboratorio) url.searchParams.append('id_laboratorio', idLaboratorio);
 
-        fetch(url, { headers: { 'Accept': 'application/json' } })
+        // Retornamos el fetch
+        return fetch(url, { headers: { 'Accept': 'application/json' } })
         .then(r => r.json())
         .then(data => {
             if (data.success) {
@@ -453,6 +465,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     opt.textContent = m.nombre;
                     materiaSelect.appendChild(opt);
                 });
+                
+                // Preseleccionar si se pasó un ID
+                if (idMateriaPreseleccionada) {
+                    materiaSelect.value = idMateriaPreseleccionada;
+                }
             }
         });
     }
@@ -525,7 +542,7 @@ document.addEventListener('DOMContentLoaded', function() {
         horasSeleccionadas = [];
     });
 
-    // ===== BUSCAR HORAS DISPONIBLES =====
+        // ===== BUSCAR HORAS DISPONIBLES =====
     btnBuscarHoras.addEventListener('click', function() {
         const idLab = laboratorioSelect.value;
         const idMat = materiaSelect.value;
@@ -556,11 +573,50 @@ document.addEventListener('DOMContentLoaded', function() {
             if (data.success) {
                 horasDisponibles = data.horas;
                 horasSeleccionadas = [];
-                renderHorasDisponibles();
+
+                // 🔥 INYECTAR HORAS YA RESERVADAS (Solo en modo edición)
+                if (isEdit && datosBase && datosBase.horas_actuales) {
+                    // Buscar los datos de las horas actuales a través del endpoint detalles
+                    fetch(`{{ url('historial/detalles') }}/${datosBase.id_base}`, { headers: { 'Accept': 'application/json' } })
+                    .then(r => r.json())
+                    .then(res => {
+                        if (res.success && res.practica.horas) {
+                            res.practica.horas.forEach(h => {
+                                // Verificar que no esté ya en la lista de disponibles
+                                const existe = horasDisponibles.find(x => x.id_horario == h.id && x.fecha === h.fecha_reserva_raw);
+                                if (!existe) {
+                                    // Agregar a la lista visual
+                                    horasDisponibles.push({
+                                        id_horario: h.id, // Usamos el ID de la práctica como referencia visual
+                                        id_practica: h.id,
+                                        fecha: h.fecha_reserva_raw || 'Fecha Anterior',
+                                        fecha_legible: h.fecha_reserva || '—',
+                                        dia_semana: h.dia_legible || '—',
+                                        hora: h.hora || 0,
+                                        hora_legible: h.hora_legible || '—',
+                                        hora_fija: false,
+                                        grupo_nombre: 'Reserva Actual',
+                                        maestro_nombre: '',
+                                        es_reserva_actual: true // Bandera para identificarla
+                                    });
+                                }
+                            });
+                            // Ordenar
+                            horasDisponibles.sort((a, b) => new Date(a.fecha) - new Date(b.fecha) || a.hora - b.hora);
+                        }
+                        renderHorasDisponibles();
+                    }).catch(e => {
+                        console.error('Error cargando horas actuales:', e);
+                        renderHorasDisponibles();
+                    });
+                } else {
+                    renderHorasDisponibles();
+                }
+
                 horasDisponiblesContainer.style.display = 'block';
                 actualizarContadorSeleccionadas();
 
-                if (data.horas.length === 0) {
+                if (horasDisponibles.length === 0) {
                     horasListContainer.innerHTML = '<p class="text-muted mb-0">No hay horas disponibles con esos criterios.</p>';
                 }
             } else {
@@ -573,24 +629,46 @@ document.addEventListener('DOMContentLoaded', function() {
     function renderHorasDisponibles() {
         if (horasDisponibles.length === 0) return;
 
-        horasListContainer.innerHTML = horasDisponibles.map((h, i) => `
-            <div class="hora-item" data-id="${h.id_horario}" data-fecha="${h.fecha}" data-index="${i}">
-                <input type="checkbox" id="hora_${i}" onchange="toggleHora(${i}, this)">
+        horasListContainer.innerHTML = horasDisponibles.map((h, i) => {
+            const esActual = h.es_reserva_actual;
+            const checked = esActual ? 'checked' : '';
+            const disabled = esActual ? 'disabled' : '';
+            const color = esActual ? 'bg-secondary' : 'bg-primary';
+            const etiqueta = esActual ? '<span class="badge bg-dark">Actual</span>' : '';
+
+            // Si es actual, la agregamos al array de seleccionadas para contar las horas
+            if (esActual && !horasSeleccionadas.find(x => x.id_practica == h.id_practica)) {
+                horasSeleccionadas.push(h);
+            }
+
+            return `
+            <div class="hora-item ${esActual ? 'bg-light text-muted' : ''}" data-id="${h.id_horario}" data-fecha="${h.fecha}" data-index="${i}">
+                <input type="checkbox" id="hora_${i}" onchange="toggleHora(${i}, this)" ${checked} ${disabled}>
                 <div class="hora-info">
+                    ${etiqueta}
                     <span><strong>${h.fecha_legible}</strong></span>
-                    <span class="badge bg-primary">${h.dia_semana}</span>
+                    <span class="badge ${color}">${h.dia_semana}</span>
                     <span class="badge bg-secondary">${h.hora_legible}</span>
                     ${h.hora_fija ? '<span class="badge bg-warning text-dark"><i class="fas fa-layer-group"></i> Fija</span>' : ''}
                     <span><small>${h.grupo_nombre || '—'}</small></span>
                     <span><small>${h.maestro_nombre || '—'}</small></span>
                 </div>
             </div>
-        `).join('');
+        `}).join('');
+        
+        actualizarContadorSeleccionadas();
     }
 
-    // ===== TOGGLE DE HORA (con restricción) =====
+    // ===== TOGGLE DE HORA =====
     window.toggleHora = function(index, checkbox) {
         const hora = horasDisponibles[index];
+        
+        // Verificar si es una hora actual (no se puede destildar)
+        if (hora.es_reserva_actual) {
+            checkbox.checked = true;
+            return;
+        }
+
         const item = document.querySelector(`.hora-item[data-index="${index}"]`);
 
         if (checkbox.checked) {
@@ -611,13 +689,43 @@ document.addEventListener('DOMContentLoaded', function() {
         actualizarContadorSeleccionadas();
     };
 
+    /* ===== TOGGLE DE HORA (con restricción) =====
+    window.toggleHora = function(index, checkbox) {
+        const hora = horasDisponibles[index];
+        const item = document.querySelector(`.hora-item[data-index="${index}"]`);
+
+        if (checkbox.checked) {
+            // Verificar límite
+            if (horasSeleccionadas.length >= limiteHoras) {
+                checkbox.checked = false;
+                alert(`⚠️ Solo puede seleccionar hasta ${limiteHoras} hora(s).`);
+                return;
+            }
+            horasSeleccionadas.push(hora);
+            item.classList.add('selected');
+        } else {
+            horasSeleccionadas = horasSeleccionadas.filter(h => 
+                !(h.id_horario === hora.id_horario && h.fecha === hora.fecha)
+            );
+            item.classList.remove('selected');
+        }
+        actualizarContadorSeleccionadas();
+    };*/
+
     function actualizarContadorSeleccionadas() {
         contadorSeleccionadas.textContent = `${horasSeleccionadas.length} seleccionadas`;
     }
 
     // ===== ENVIAR SOLICITUD =====
     btnEnviar.addEventListener('click', function() {
-        if (horasSeleccionadas.length === 0) {
+        // Filtrar solo las horas NUEVAS (no las que ya estaban reservadas)
+        const horasNuevas = horasSeleccionadas.filter(h => !h.es_reserva_actual);
+
+        if (isEdit && horasNuevas.length === 0) {
+            alert('⚠️ No ha seleccionado horas nuevas para agregar.');
+            return;
+        }
+        if (!isEdit && horasSeleccionadas.length === 0) {
             alert('⚠️ Debe seleccionar al menos una hora disponible.');
             return;
         }
@@ -632,7 +740,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         const data = {
             current_password: currentPassword.value,
-            reservas: horasSeleccionadas.map(h => ({
+            reservas: horasNuevas.map(h => ({
                 id_horario: h.id_horario,
                 fecha: h.fecha
             })),
@@ -645,6 +753,11 @@ document.addEventListener('DOMContentLoaded', function() {
             notas: document.getElementById('notas').value || null,
         };
 
+        if (isEdit) {
+            data.id_base = document.getElementById('id_base').value;
+            data.horario_id_original = document.getElementById('horario_id_original').value;
+        }
+
         btnEnviar.disabled = true;
         const original = btnEnviar.innerHTML;
         btnEnviar.innerHTML = '<i class="fas fa-spinner fa-spin me-2"></i>Enviando...';
@@ -653,7 +766,7 @@ document.addEventListener('DOMContentLoaded', function() {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
                 'Accept': 'application/json'
             },
             body: JSON.stringify(data)
@@ -705,8 +818,56 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     // ===== INICIALIZAR =====
-    cargarLaboratorios();
-    cargarFechaDefault();
+    const isEdit = {{ $isEdit ? 'true' : 'false' }};
+    const datosBase = @json($base ?? null);
+
+    if (isEdit && datosBase) {
+        // 1. Llenar inputs de texto y badges inmediatamente
+        document.getElementById('nombre').value = datosBase.nombre || '';
+        document.getElementById('no_actividad').value = datosBase.no_actividad || '';
+        document.getElementById('competencia').value = datosBase.competencia || '';
+        document.getElementById('atributo').value = datosBase.atributo || '';
+        document.getElementById('notas').value = datosBase.notas || '';
+        
+        materiales = datosBase.materiales || [];
+        herramientas = datosBase.herramientas || [];
+        renderMateriales();
+        renderHerramientas();
+        
+        ['nombre', 'competencia', 'atributo', 'notas'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.dispatchEvent(new Event('input'));
+        });
+
+        // 2. Fecha por defecto (la de hoy, no la de mañana, para que se vean las horas actuales)
+        const hoy = new Date().toISOString().split('T')[0];
+        fechaInicio.value = hoy;
+
+        // 3. Cargar laboratorios, luego seleccionar el laboratorio, luego cargar materias y grupo
+        cargarLaboratorios().then(() => {
+            laboratorioSelect.value = datosBase.laboratorio_id;
+            // Cargar materias y esperar a que termine para asignar la materia
+            return cargarMaterias(datosBase.laboratorio_id, datosBase.materia_id);
+        }).then(() => {
+                // 4. Cargar grupo buscando su nombre exacto
+            return fetch(`{{ url('solicitud/grupo') }}/${datosBase.grupo_id}`, { headers: { 'Accept': 'application/json' } });
+        }).then(r => r.json())
+        .then(data => {
+            if (data.success && data.grupo) {
+                buscarGrupo.value = data.grupo.nombre;
+                grupoId.value = data.grupo.id;
+            }
+            
+            // 5. Auto-buscar las horas al cargar
+            if(btnBuscarHoras) btnBuscarHoras.click();
+        }).catch(e => console.error('Error al cargar datos de edición:', e));
+
+    } else {
+        // Modo Nuevo: Cargar normal
+        cargarLaboratorios();
+        cargarFechaDefault();
+    }
 });
+    
 </script>
 @endpush

@@ -324,7 +324,7 @@
                 <h5 class="mb-4"><i class="fas fa-search me-2"></i> CONSULTA DE HORARIOS</h5>
 
                 <div class="row mb-3 g-2">
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label small">Hora:</label>
                         <select id="filtroHora" class="form-select form-select-sm">
                             <option value="">—Todas—</option>
@@ -338,7 +338,7 @@
                             <option value="8">8 (14:20 - 15:00)</option>
                         </select>
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md-2">
                         <label class="form-label small">Día:</label>
                         <select id="filtroDia" class="form-select form-select-sm">
                             <option value="">—Todos—</option>
@@ -349,7 +349,21 @@
                             <option value="V">Viernes</option>
                         </select>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-2">
+                        <label class="form-label small">Tipo de Hora:</label>
+                        <select id="filtroHoraFija" class="form-select form-select-sm">
+                            <option value="">—Todas—</option>
+                            <option value="1">Fijas</option>
+                            <option value="0">No fijas</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small">Laboratorio:</label>
+                        <select id="filtroLaboratorioHorario" class="form-select form-select-sm">
+                            <option value="">—Todos—</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3">
                         <label class="form-label small">Buscar:</label>
                         <input type="text" 
                                id="filtroBusquedaHorario" 
@@ -627,6 +641,8 @@ document.addEventListener('DOMContentLoaded', function() {
         const params = new URLSearchParams({
             hora: document.getElementById('filtroHora').value || '',
             dia: document.getElementById('filtroDia').value || '',
+            hora_fija: document.getElementById('filtroHoraFija').value || '',
+            id_laboratorio: document.getElementById('filtroLaboratorioHorario').value || '',
             busqueda: document.getElementById('filtroBusquedaHorario').value || ''
         });
 
@@ -743,6 +759,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(r => r.json())
         .then(data => {
             if (data.success) {
+                // 1. Llenar el select del formulario (como ya lo hacías)
                 const valorActual = horarioLaboratorio.value;
                 horarioLaboratorio.innerHTML = '<option value="">—Ninguno—</option>';
                 data.laboratorios.forEach(lab => {
@@ -752,6 +769,16 @@ document.addEventListener('DOMContentLoaded', function() {
                     horarioLaboratorio.appendChild(opt);
                 });
                 if (valorActual) horarioLaboratorio.value = valorActual;
+
+                // 2. Llenar el nuevo select de filtros
+                const filtroLab = document.getElementById('filtroLaboratorioHorario');
+                filtroLab.innerHTML = '<option value="">—Todos—</option>';
+                data.laboratorios.forEach(lab => {
+                    const opt = document.createElement('option');
+                    opt.value = lab.id;
+                    opt.textContent = lab.nombre;
+                    filtroLab.appendChild(opt);
+                });
             }
         })
         .catch(e => console.error('Error al cargar laboratorios:', e));
@@ -1081,6 +1108,8 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('btnLimpiarFiltrosHorarios').addEventListener('click', function() {
         document.getElementById('filtroHora').value = '';
         document.getElementById('filtroDia').value = '';
+        document.getElementById('filtroHoraFija').value = '';
+        document.getElementById('filtroLaboratorioHorario').value = '';
         document.getElementById('filtroBusquedaHorario').value = '';
         listarHorarios();
     });

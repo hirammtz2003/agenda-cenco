@@ -163,6 +163,12 @@ class HorarioController extends Controller
             if ($request->filled('dia')) {
                 $query->where('dia', $request->dia);
             }
+            if ($request->filled('hora_fija')) {
+                $query->where('hora_fija', $request->hora_fija);
+            }
+            if ($request->filled('id_laboratorio')) {
+                $query->where('id_laboratorio', $request->id_laboratorio);
+            }
             if ($request->filled('busqueda')) {
                 $busqueda = $request->busqueda;
                 $query->where(function ($q) use ($busqueda) {

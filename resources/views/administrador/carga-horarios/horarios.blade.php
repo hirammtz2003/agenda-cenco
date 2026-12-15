@@ -689,7 +689,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         <button type="button" class="btn btn-sm btn-outline-primary editar-horario-btn" title="Editar">
                             <i class="fas fa-edit"></i>
                         </button>
-                        <button type="button" class="btn btn-sm btn-outline-danger eliminar-horario-btn" title="Eliminar">
+                        <button type="button" class="btn btn-sm btn-outline-danger eliminar-horario-btn" data-id="${h.id}" title="Eliminar">
                             <i class="fas fa-trash"></i>
                         </button>
                     </div>
@@ -705,8 +705,9 @@ document.addEventListener('DOMContentLoaded', function() {
             });
         });
         document.querySelectorAll('.eliminar-horario-btn').forEach(btn => {
-            btn.addEventListener('click', function() {
-                const id = this.closest('tr').dataset.id;
+            btn.addEventListener('click', function(e) {
+                e.preventDefault();
+                const id = this.dataset.id;
                 eliminarHorario(id);
             });
         });
@@ -886,11 +887,15 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     function eliminarHorario(id) {
-        if (!horarioPassword.value) {
-            alert('⚠️ Debe ingresar su contraseña de administrador.');
-            horarioPassword.focus();
+        const passwordInput = document.getElementById('horarioPassword');
+        const password = passwordInput.value;
+
+        if (!password) {
+            alert('⚠️ Debe ingresar su contraseña de administrador en el formulario para poder eliminar.');
+            passwordInput.focus();
             return;
         }
+        
         if (!confirm('¿Está seguro de eliminar este horario?')) return;
 
         fetch(`{{ url('admin/horarios') }}/${id}`, {
@@ -900,13 +905,13 @@ document.addEventListener('DOMContentLoaded', function() {
                 'X-CSRF-TOKEN': '{{ csrf_token() }}',
                 'Accept': 'application/json'
             },
-            body: JSON.stringify({ current_password: horarioPassword.value })
+            body: JSON.stringify({ current_password: password })
         })
         .then(r => r.json())
         .then(data => {
             if (data.success) {
                 alert(data.message);
-                horarioPassword.value = '';
+                passwordInput.value = ''; // Limpiar por seguridad
                 listarHorarios();
             } else {
                 alert('⚠️ ' + data.message);

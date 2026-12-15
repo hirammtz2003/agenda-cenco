@@ -118,6 +118,11 @@
         padding: 1rem;
         background: #f8f9fa;
     }
+    .campo-bloqueado {
+        background-color: #e9ecef !important;
+        pointer-events: none; /* Bloquea clics y teclado */
+        opacity: 1;
+    }
 </style>
 @endpush
 
@@ -145,18 +150,19 @@
                 @if($isEdit)
                     <input type="hidden" id="id_base" value="{{ $base['id_base'] }}">
                     <input type="hidden" id="horario_id_original" value="{{ $base['horario_id_original'] }}">
+                    <input type="hidden" id="ids_originales" value="{{ $isEdit ? implode(',', $base['ids_originales']) : '' }}">
                 @endif
 
                 <div class="row mb-3">
                     <div class="col-md-4">
                         <label class="form-label">Laboratorio *</label>
-                        <select id="laboratorio" class="form-select">
+                        <select id="laboratorio" class="form-select {{ $isEdit ? 'campo-bloqueado' : '' }}">
                             <option value="">—Seleccione—</option>
                         </select>
                     </div>
                     <div class="col-md-4">
                         <label class="form-label">Materia *</label>
-                        <select id="materia" class="form-select" disabled>
+                        <select id="materia" class="form-select {{ $isEdit ? 'campo-bloqueado' : '' }}" disabled>
                             <option value="">—Seleccione un laboratorio primero—</option>
                         </select>
                     </div>
@@ -164,7 +170,7 @@
                         <label class="form-label">Grupo *</label>
                         <input type="text" 
                             id="buscarGrupo"
-                            class="form-control" 
+                            class="form-control {{ $isEdit ? 'campo-bloqueado' : '' }}" 
                             placeholder="Semestre, grupo o carrera..."
                             autocomplete="off">
                         <input type="hidden" id="grupo_id" value="">
@@ -174,7 +180,7 @@
                 <div class="row mb-3">
                     <div class="col-md-3">
                         <label class="form-label">Fecha de inicio *</label>
-                        <input type="date" class="form-control" id="fecha_inicio">
+                        <input type="date" class="form-control {{ $isEdit ? 'campo-bloqueado' : '' }}" id="fecha_inicio">
                         <small class="text-muted">A partir de esta fecha se buscarán horas</small>
                     </div>                    
                     <div class="col-md-3">
@@ -718,32 +724,34 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // ===== ENVIAR SOLICITUD =====
     btnEnviar.addEventListener('click', function() {
-        // Filtrar solo las horas NUEVAS (no las que ya estaban reservadas)
-        const horasNuevas = horasSeleccionadas.filter(h => !h.es_reserva_actual);
-
-        if (isEdit && horasNuevas.length === 0) {
-            alert('⚠️ No ha seleccionado horas nuevas para agregar.');
-            return;
-        }
-        if (!isEdit && horasSeleccionadas.length === 0) {
-            alert('⚠️ Debe seleccionar al menos una hora disponible.');
-            return;
-        }
         if (!currentPassword.value) {
             alert('⚠️ Debe ingresar su contraseña.');
             currentPassword.focus();
             return;
         }
 
-        // Extraer solo los id_horario únicos
-        const idHorarios = horasSeleccionadas.map(h => h.id_horario);
+        const horasNuevas = horasSeleccionadas.filter(h => !h.es_reserva_actual);
+
+        if (!isEdit && horasNuevas.length === 0) {
+            alert('⚠️ Debe seleccionar al menos una hora disponible.');
+            return;
+        }
+
+        // Preparar array de IDs originales
+        let idsOriginales = [];
+        if (isEdit) {
+            const idsInput = document.getElementById('ids_originales');
+            if (idsInput && idsInput.value.trim() !== '') {
+                idsOriginales = idsInput.value.split(',').filter(id => id.trim() !== '');
+            }
+        }
 
         const data = {
             current_password: currentPassword.value,
             reservas: horasNuevas.map(h => ({
                 id_horario: h.id_horario,
                 fecha: h.fecha
-            })),
+            })), // Enviamos array vacío si no hay horas nuevas
             nombre: document.getElementById('nombre').value || null,
             no_actividad: document.getElementById('no_actividad').value || null,
             competencia: document.getElementById('competencia').value || null,
@@ -756,6 +764,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (isEdit) {
             data.id_base = document.getElementById('id_base').value;
             data.horario_id_original = document.getElementById('horario_id_original').value;
+            data.ids_originales = idsOriginales;
         }
 
         btnEnviar.disabled = true;
@@ -775,7 +784,12 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 alert(data.message);
-                limpiarFormulario();
+                // Si estamos editando, recargar la página para limpiar los IDs viejos
+                if (isEdit) {
+                    window.location.reload();
+                } else {
+                    limpiarFormulario();
+                }
             } else {
                 alert('❌ ' + data.message);
             }

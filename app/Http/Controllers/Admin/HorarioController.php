@@ -272,9 +272,24 @@ class HorarioController extends Controller
                 ]);
             }
 
-            /*DB::beginTransaction();
+            // Solo evitar duplicados si AMBOS son Hora Fija
+            if ($request->boolean('hora_fija')) {
+                $horarioFijoExistente = Horario::where('hora', $request->hora)
+                    ->where('dia', $request->dia)
+                    ->where('id_laboratorio', $request->id_laboratorio)
+                    ->where('hora_fija', true);
 
-            $esHoraFija = $request->boolean('hora_fija');*/
+                if ($request->filled('id')) {
+                    $horarioFijoExistente->where('id', '!=', $request->id);
+                }
+
+                if ($horarioFijoExistente->exists()) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => '⚠️ Ya existe una Hora Fija en este laboratorio, día y hora. Solo puede haber una.'
+                    ]);
+                }
+            }
 
             $data = [
                 'hora' => $request->hora,
@@ -296,50 +311,6 @@ class HorarioController extends Controller
                 $mensaje = '✅ Horario creado correctamente.';
             }
 
-            // 🔥 LÓGICA DE PRÁCTICA AUTOMÁTICA
-            /*if ($esHoraFija) {
-                // Verificar si ya existe una práctica vinculada
-                $practicaExistente = Practica::where('id_horario', $horario->id)->first();
-
-                // Obtener datos del horario para prellenar la práctica
-                $materia = \App\Models\Materia::find($request->id_materia);
-                $nombreMateria = $materia ? $materia->nombre : null;
-
-                $datosPractica = [
-                    'nombre' => null,
-                    'no_actividad' => null,
-                    'competencia' => null,
-                    'atributo' => null,
-                    'materiales' => null,
-                    'herramientas' => null,
-                    'estatus' => 'Reservada',
-                    'fecha_solicitud' => now(),
-                    'notas' => null,
-                    'id_horario' => $horario->id,
-                ];
-
-                if ($practicaExistente) {
-                    // Si ya existe, solo actualizamos el nombre de la materia (por si cambió)
-                    $practicaExistente->update([
-                        'nombre' => $nombreMateria,
-                    ]);
-                    $mensaje .= ' Se actualizó la práctica vinculada.';
-                } else {
-                    // Crear nueva práctica
-                    Practica::create($datosPractica);
-                    $mensaje .= ' Se creó una práctica automáticamente por ser hora fija.';
-                }
-            } else {
-                // Si ya no es hora fija, eliminar la práctica vinculada (si existe)
-                $practicaExistente = Practica::where('id_horario', $horario->id)->first();
-                if ($practicaExistente) {
-                    $practicaExistente->delete();
-                    $mensaje .= ' Se eliminó la práctica vinculada porque ya no es hora fija.';
-                }
-            }
-
-            DB::commit();*/
-
             return response()->json([
                 'success' => true,
                 'message' => $mensaje,
@@ -347,7 +318,6 @@ class HorarioController extends Controller
                 'limpiar_password' => true
             ]);
         } catch (\Exception $e) {
-            //DB::rollBack();
             Log::error('Error al guardar horario: ' . $e->getMessage());
             return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
         }
@@ -408,7 +378,7 @@ class HorarioController extends Controller
             $horario = Horario::findOrFail($id);
             
             // La práctica se eliminará automáticamente por el onDelete('cascade')
-            //$horario->delete();
+            $horario->delete();
 
             return response()->json([
                 'success' => true,
